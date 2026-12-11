@@ -1,107 +1,104 @@
-module.exports = function (mysqlConfig) {
-	var mysql = require('mysql');
-	var pool  = mysql.createPool(mysqlConfig);
-	var transAction = require ('./transAction')(mysqlConfig);
+module.exports = function (mysqlConfig, mysqlDriver) {
+	var mysql = mysqlDriver || require('mysql2');
+	var pool = mysql.createPool(mysqlConfig);
+	var transAction = require('./transAction')(mysqlConfig, mysql);
 
 	return function (sql, callback, isStream) {
-		if (typeof sql == 'object' && typeof sql.length == 'number') {
+		if (typeof sql === 'object' && typeof sql.length === 'number') {
 			transAction(sql, callback);
-		} else {	
-			pool.getConnection(function(err, connection) {
-				if (err) {
-					console.log(err);
-				} else {
-					if (sql == 'transAction') {
-						connection.doneCallback = function (callback) {
-							if (typeof callback !== 'function') {
-								callback = function () {};
-							}
-							if (connection.released) {
-								return;
-							}
-							connection.release();
-							connection.released = true;
-							callback();
-						};
-						connection.autoRollback = function (callback) {
-							connection.rollback(function () {
-								connection.doneCallback(callback);
-								return;
-							});
-						};
-
-						connection.autoCommit = function (callback) {
-							connection.commit(function () {
-								connection.doneCallback(callback);
-								return;
-							});
-						};
-						connection.transQuery = function (sql, callback) {
-							if (typeof callback != 'function') {
-								callback = function () {};
-							}
-							connection.query({
-								sql: sql,
-								timeout: 5000
-							}, function (err, results) {
-								if (err) {
-									return connection.autoRollback(function () {
-										console.log('MYSQL_ERROR: ' + new Date());
-										console.log(sql);
-										console.log(err);
-										callback(err, results);
-										return;
-									});
-								}
-								callback(err, results, sql);
-							});
-							return connection;
-						};
-						connection.beginTransaction(function(err) {
-							if (err) {
-								console.log(err);
-								return;
-							}
-							connection.released = false;
-							if (typeof callback == 'function') {
-								callback(connection);
-							}
-						});
-						return;
-					}
-					if (isStream) {
-						// callback(err, row, next, success);
-						connection.query(sql).on('error', function(err) {
-							console.log('MYSQL_ERROR: ' + new Date());
-							console.log(sql);
-							console.log(err);
-							callback(err, null, function(){}, false, sql);
-						}).on('fields', function(fields) {
-
-						}).on('result', function(row) {
-							connection.pause();
-							var next = function () {
-								connection.resume();
-							};
-							callback(null, row, next, false, sql);
-						}).on('end', function() {
-							callback(err, null, function(){}, true, sql);
-						});
-						return;
-					}
-					connection.query(sql, function(err, results) {
-						connection.release();
-						if (err) {
-							console.log('MYSQL_ERROR: ' + new Date());
-							console.log(sql);
-							console.log(err);
-						}
-						if (typeof callback == 'function') {
-							callback(err, results, sql);
-						}
-					});
-				}
-			});
+			return;
 		}
+
+		callback = typeof callback === 'function' ? callback : function () {};
+
+		pool.getConnection(function (err, connection) {
+			if (err) {
+				callback(err, null, sql);
+				return;
+			}
+
+			if (sql === 'transAction') {
+				connection.doneCallback = function (doneCallback) {
+					doneCallback = typeof doneCallback === 'function' ? doneCallback : function () {};
+					if (connection.released) {
+						return;
+					}
+					connection.released = true;
+					connection.release();
+					doneCallback();
+				};
+				connection.autoRollback = function (doneCallback) {
+					connection.rollback(function () {
+						connection.doneCallback(doneCallback);
+					});
+				};
+				connection.autoCommit = function (doneCallback) {
+					connection.commit(function () {
+						connection.doneCallback(doneCallback);
+					});
+				};
+				connection.transQuery = function (transactionSql, transactionCallback) {
+					transactionCallback = typeof transactionCallback === 'function'
+						? transactionCallback
+						: function () {};
+
+					connection.query({
+						sql: transactionSql,
+						timeout: 5000
+					}, function (queryErr, results) {
+						if (!queryErr) {
+							transactionCallback(null, results, transactionSql);
+							return;
+						}
+
+						connection.autoRollback(function () {
+							transactionCallback(queryErr, results, transactionSql);
+						});
+					});
+					return connection;
+				};
+				connection.beginTransaction(function (beginErr) {
+					if (beginErr) {
+						connection.release();
+						connection.released = true;
+						callback(beginErr);
+						return;
+					}
+					connection.released = false;
+					callback(connection);
+				});
+				return;
+			}
+
+			if (isStream) {
+				var completed = false;
+				var finish = function (streamErr, success) {
+					if (completed) {
+						return;
+					}
+					completed = true;
+					connection.release();
+					callback(streamErr, null, function () {}, success, sql);
+				};
+
+				connection.query(sql)
+					.on('error', function (queryErr) {
+						finish(queryErr, false);
+					})
+					.on('result', function (row) {
+						connection.pause();
+						callback(null, row, connection.resume.bind(connection), false, sql);
+					})
+					.on('end', function () {
+						finish(null, true);
+					});
+				return;
+			}
+
+			connection.query(sql, function (queryErr, results) {
+				connection.release();
+				callback(queryErr, results, sql);
+			});
+		});
 	};
 };

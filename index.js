@@ -1,3 +1,3 @@
-module.exports = function (mysqlConfig) {
-	require("./crud")(mysqlConfig);
+module.exports = function (mysqlConfig, mysqlDriver) {
+	require("./crud")(mysqlConfig, mysqlDriver);
 };

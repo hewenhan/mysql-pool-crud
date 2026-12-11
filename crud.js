@@ -6,8 +6,8 @@
 // THIS IS VERY IMPORTANT ! ! !
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-module.exports = function (mysqlConfig) {
-	query = require('./query')(mysqlConfig);
+module.exports = function (mysqlConfig, mysqlDriver) {
+	query = require('./query')(mysqlConfig, mysqlDriver);
 
 	var encodeSqlText = function (string) {
 		var result = String(string);
@@ -153,7 +153,7 @@ module.exports = function (mysqlConfig) {
 		}
 		select(selectJson, function (err, rows) {
 			if (err) {
-				console.log(err);
+				callback(err, rows);
 				return;
 			}
 			if (rows.length == 0) {
@@ -226,7 +226,7 @@ module.exports = function (mysqlConfig) {
 			});
 			return;
 		}
-		callback(err, null, null);
+		callback(new Error('Unsupported pagination argument'), null, null);
 		return;
 	};
 };
